@@ -707,9 +707,27 @@
     async function loadListings() {
       const grid = $("propertyGrid");
       if (grid) grid.innerHTML = "<p>جارٍ تحميل العقارات...</p>";
-      const { data, error } = await db.from("listings")
-        .select(listingSelect).eq("status", "approved")
-        .order("created_at", { ascending: false });
+      let data = null, error = null, gatewayUnavailable = false;
+      try {
+        const response = await fetch("https://octopus-ai-core.syria-realestate-platform.workers.dev/v1/integrations/syria-real-estate/listings", {
+          method: "GET", cache: "no-store", redirect: "error"
+        });
+        if ([404, 500, 502, 503, 504].includes(response.status)) {
+          gatewayUnavailable = true;
+        } else {
+          data = await response.json().catch(() => null);
+          if (!response.ok || !Array.isArray(data)) throw new Error(data?.error || ("HTTP " + response.status));
+        }
+      } catch (gatewayError) {
+        if (gatewayError instanceof TypeError || gatewayError?.name === "AbortError") gatewayUnavailable = true;
+        else error = gatewayError;
+      }
+      if (gatewayUnavailable) {
+        console.warn("OCTOPUS listings gateway unavailable; using direct Supabase read fallback.");
+        const direct = await db.from("listings").select(listingSelect)
+          .eq("status", "approved").order("created_at", { ascending: false });
+        data = direct.data; error = direct.error;
+      }
       if (error) {
         console.error("loadListings:", error);
         if (grid) grid.innerHTML = `<p>تعذر تحميل العقارات: ${escapeHTML(error.message)}</p>`;
